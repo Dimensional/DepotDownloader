@@ -355,7 +355,7 @@ namespace DepotDownloader
             var candidate = Path.GetFullPath(Path.Combine(outputRoot, fileName));
 
             if (!candidate.StartsWith(outputRoot, StringComparison.OrdinalIgnoreCase) ||
-                (candidate.Length > outputRoot.Length && candidate[outputRoot.Length] != Path.DirectorySeparatorChar))
+                (candidate.Length > outputRoot.Length && candidate[outputRoot.Length - 1] != Path.DirectorySeparatorChar))
             {
                 error = $"Refusing to write outside output directory: {fileName}";
                 return false;
