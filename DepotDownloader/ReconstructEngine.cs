@@ -354,8 +354,11 @@ namespace DepotDownloader
 
             var candidate = Path.GetFullPath(Path.Combine(outputRoot, fileName));
 
+            // In order to make sure that the manifest path has not escaped the output directory, this makes sure that
+            // the output path for the entry begins with the output root directory, and also ensures that the output
+            // path for the entry isn't exactly the same as the root output path.
             if (!candidate.StartsWith(outputRoot, StringComparison.OrdinalIgnoreCase) ||
-                (candidate.Length > outputRoot.Length && candidate[outputRoot.Length - 1] != Path.DirectorySeparatorChar))
+                string.Equals(candidate, outputRoot, StringComparison.OrdinalIgnoreCase))
             {
                 error = $"Refusing to write outside output directory: {fileName}";
                 return false;
