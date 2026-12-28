@@ -175,7 +175,7 @@ namespace DepotDownloader
                 Console.WriteLine();
                 Console.WriteLine("=== RECONSTRUCT SUMMARY ===");
                 Console.WriteLine($"Total entries:      {summary.TotalFiles:N0}");
-                Console.WriteLine($"Files Completed:    {summary.CompletedFiles:N0}");
+                Console.WriteLine($"Files completed:    {summary.CompletedFiles:N0}");
                 Console.WriteLine($"Folders completed:  {summary.CompletedDirectories:N0}");
                 if (summary.FailedFiles > 0)
                     Console.WriteLine($"Failed:             {summary.FailedFiles:N0}");
