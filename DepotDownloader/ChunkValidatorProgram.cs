@@ -93,7 +93,7 @@ namespace DepotDownloader
             Console.WriteLine();
             Console.WriteLine(summary);
 
-            return summary.InvalidChunks > 0 || summary.ErrorChunks > 0 ? 1 : 0;
+            return summary.Failed || summary.InvalidChunks > 0 || summary.ErrorChunks > 0 || summary.MissingChunks > 0 ? 1 : 0;
         }
 
         private static async Task<int> ValidateChunkCommand(string[] args)
@@ -193,6 +193,8 @@ namespace DepotDownloader
             Console.WriteLine("COMMANDS:");
             Console.WriteLine("  validate-depot <depot-path> [manifest-path] [OPTIONS...]");
             Console.WriteLine("    Validate all chunks in a depot directory (loose files, not a chunkstore)");
+            Console.WriteLine("    With a manifest (.manifest/.manif4/.manif5), validate only the chunks it");
+            Console.WriteLine("    references, and report any that are missing");
             Console.WriteLine();
             Console.WriteLine("  validate-chunk <chunk-file> <depot-key-file> [uncompressed-length]");
             Console.WriteLine("    Validate a single chunk file");
@@ -211,6 +213,7 @@ namespace DepotDownloader
             Console.WriteLine();
             Console.WriteLine("EXAMPLES:");
             Console.WriteLine("  depotdownloader validate-depot depot/12345 -verbose");
+            Console.WriteLine("  depotdownloader validate-depot depot/12345 depot/12345/manifest/678.manif5");
             Console.WriteLine("  depotdownloader chunkstore verify chunkstore/ -threads 16");
             Console.WriteLine("  depotdownloader validate-chunk chunk.bin key.bin");
             Console.WriteLine();

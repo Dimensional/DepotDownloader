@@ -108,10 +108,13 @@ namespace DepotDownloader
         #region Loose File Validation (Existing Functionality)
 
         /// <summary>
-        /// Validate all chunks in a depot directory structure
+        /// Validate the chunks in a depot directory structure - every chunk file present, or, when a
+        /// manifest is given, exactly the chunks that manifest references. Only the manifest form can
+        /// detect chunks that are missing altogether, since a folder scan alone has nothing to compare
+        /// against. Encrypted chunks need the depot key to be validated either way.
         /// </summary>
         /// <param name="depotPath">Path to depot directory (e.g., "depot/12345")</param>
-        /// <param name="manifestPath">Optional path to manifest file (currently unused - size detection is automatic)</param>
+        /// <param name="manifestPath">Optional path to a manifest file (.manifest, .manif4 or .manif5) to limit validation to</param>
         /// <param name="verbose">Show detailed output for each chunk</param>
         /// <param name="maxThreads">Maximum number of threads to use for validation (0 = auto-detect with overprovisioning)</param>
         /// <returns>Validation summary</returns>
@@ -122,6 +125,7 @@ namespace DepotDownloader
             if (!Directory.Exists(depotPath))
             {
                 Console.WriteLine($"Error: Depot directory not found: {depotPath}");
+                summary.Failed = true;
                 return summary;
             }
 
@@ -130,13 +134,36 @@ namespace DepotDownloader
             if (!Directory.Exists(chunksDir))
             {
                 Console.WriteLine($"Error: Chunks directory not found: {chunksDir}");
+                summary.Failed = true;
                 return summary;
             }
 
-            // Note about manifest parameter
+            // Reading the list of chunk IDs needs no depot key: raw .manif4/.manif5 files encrypt only
+            // the filenames. Validating the encrypted chunks themselves still does (see below).
+            HashSet<string> manifestChunks = null;
             if (!string.IsNullOrEmpty(manifestPath))
             {
-                Console.WriteLine($"Note: Manifest parameter provided but not used - chunk sizes are auto-detected");
+                try
+                {
+                    if (!File.Exists(manifestPath))
+                    {
+                        throw new FileNotFoundException("file not found");
+                    }
+
+                    var manifest = await ManifestCommand.LoadManifestHeaderOnly(manifestPath);
+                    manifestChunks = manifest.Files
+                        .SelectMany(f => f.Chunks)
+                        .Select(c => Util.ToHex(c.ChunkID))
+                        .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                }
+                catch (Exception ex)
+                {
+                    // Never fall back to validating the whole folder - that would report success
+                    // without having checked what was asked for.
+                    Console.WriteLine($"Error: Failed to load manifest {manifestPath}: {ex.Message}");
+                    summary.Failed = true;
+                    return summary;
+                }
             }
 
             // Find all chunk files. Chunks never have an extension, whether still encrypted
@@ -147,6 +174,43 @@ namespace DepotDownloader
                                      .ToList();
 
             summary.TotalChunks = chunkFiles.Count;
+
+            if (manifestChunks != null)
+            {
+                var folderCount = chunkFiles.Count;
+                var presentChunks = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                chunkFiles = chunkFiles.Where(f =>
+                {
+                    var name = Path.GetFileName(f);
+                    var isEncrypted = !name.EndsWith("_decrypted", StringComparison.Ordinal);
+                    if (!Chunkstore.TryGetChunkSha(name, isEncrypted, out var sha) || !manifestChunks.Contains(sha))
+                    {
+                        return false;
+                    }
+
+                    presentChunks.Add(sha);
+                    return true;
+                }).ToList();
+
+                Console.WriteLine($"Manifest references {manifestChunks.Count} unique chunks; ignoring {folderCount - chunkFiles.Count} other file(s) in the chunk folder");
+
+                // Reported before the depot key lookup below, so a missing key doesn't hide them.
+                var missingChunks = manifestChunks.Where(sha => !presentChunks.Contains(sha))
+                                                  .Order(StringComparer.Ordinal)
+                                                  .ToList();
+                foreach (var sha in missingChunks)
+                {
+                    Console.WriteLine($"✗ {sha} - Missing");
+                }
+
+                summary.MissingChunks = missingChunks.Count;
+                summary.TotalChunks = chunkFiles.Count + missingChunks.Count;
+
+                if (chunkFiles.Count == 0)
+                {
+                    return summary;
+                }
+            }
 
             // Mixing encrypted and already-decrypted chunks in the same loose folder is legal (unlike
             // a chunkstore, which must be one mode or the other) - but it's still worth surfacing, since
@@ -170,6 +234,7 @@ namespace DepotDownloader
                 if (depotKeyPath == null)
                 {
                     Console.WriteLine($"Error: No depot key found in {depotPath}");
+                    summary.Failed = true;
                     return summary;
                 }
 
@@ -558,12 +623,19 @@ namespace DepotDownloader
         public int InvalidChunks { get; set; }
         public int ErrorChunks { get; set; }
 
+        /// <summary>Chunks a manifest references that aren't present; null when not validating against a manifest.</summary>
+        public int? MissingChunks { get; set; }
+
+        /// <summary>Validation couldn't run (bad path, unreadable manifest, no depot key).</summary>
+        public bool Failed { get; set; }
+
         public double ValidPercentage => TotalChunks > 0 ? (ValidChunks / (double)TotalChunks) * 100.0 : 0.0;
 
         public override string ToString()
         {
             return $"Validation Summary: {ValidChunks}/{TotalChunks} valid ({ValidPercentage:F1}%), " +
-                   $"{InvalidChunks} invalid, {ErrorChunks} errors";
+                   $"{InvalidChunks} invalid, {ErrorChunks} errors" +
+                   (MissingChunks.HasValue ? $", {MissingChunks} missing" : "");
         }
     }
 }
