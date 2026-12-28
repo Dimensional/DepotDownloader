@@ -326,15 +326,20 @@ There are three types of validation:
 
 ### validate-depot
 
-Validate all chunks in a depot directory, or only those a specific manifest references.
+Validate all chunks in a depot directory, or only those that specific manifests reference.
 
 ```bash
-depotdownloader validate-depot <depot-path> [manifest-path] [OPTIONS...]
+depotdownloader validate-depot <depot-path> [manifest-file-or-dir...] [OPTIONS...]
 ```
 
 Without a manifest, every chunk file in the folder is checked, but chunks that were never
 downloaded can't be detected. With a manifest (`.manifest`, `.manif4` or `.manif5`), only the
 chunks it references are checked, and any that aren't in the folder are listed as missing.
+
+You can give several manifests, or a directory to use every manifest directly inside it. Chunks
+shared between manifests are checked once, and any manifest with missing or invalid chunks is
+listed at the end. If any manifest can't be read, nothing is validated.
+
 Encrypted chunks need the depot's `.depotkey` file in the depot directory either way. The exit
 code is non-zero if any chunk is missing or invalid, or if validation couldn't run.
 
@@ -349,6 +354,9 @@ depotdownloader validate-depot depot/4001
 
 # Check that every chunk one manifest needs is present and valid
 depotdownloader validate-depot depot/4001 depot/4001/manifest/123456789.manif5
+
+# Check every archived manifest at once
+depotdownloader validate-depot depot/4001 depot/4001/manifest
 
 # Validate with 16 threads and verbose output
 depotdownloader validate-depot depot/4001 -verbose -threads 16

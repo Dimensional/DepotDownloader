@@ -109,16 +109,16 @@ namespace DepotDownloader
 
         /// <summary>
         /// Validate the chunks in a depot directory structure - every chunk file present, or, when a
-        /// manifest is given, exactly the chunks that manifest references. Only the manifest form can
+        /// manifests are given, exactly the unique chunks they reference between them. Only that form can
         /// detect chunks that are missing altogether, since a folder scan alone has nothing to compare
         /// against. Encrypted chunks need the depot key to be validated either way.
         /// </summary>
         /// <param name="depotPath">Path to depot directory (e.g., "depot/12345")</param>
-        /// <param name="manifestPath">Optional path to a manifest file (.manifest, .manif4 or .manif5) to limit validation to</param>
+        /// <param name="manifestPaths">Optional manifest files (.manifest, .manif4 or .manif5), and/or directories of them, to limit validation to</param>
         /// <param name="verbose">Show detailed output for each chunk</param>
         /// <param name="maxThreads">Maximum number of threads to use for validation (0 = auto-detect with overprovisioning)</param>
         /// <returns>Validation summary</returns>
-        public static async Task<ValidationSummary> ValidateDepotChunksAsync(string depotPath, string manifestPath = null, bool verbose = false, int maxThreads = 0)
+        public static async Task<ValidationSummary> ValidateDepotChunksAsync(string depotPath, IReadOnlyList<string> manifestPaths = null, bool verbose = false, int maxThreads = 0)
         {
             var summary = new ValidationSummary();
 
@@ -141,29 +141,19 @@ namespace DepotDownloader
             // Reading the list of chunk IDs needs no depot key: raw .manif4/.manif5 files encrypt only
             // the filenames. Validating the encrypted chunks themselves still does (see below).
             HashSet<string> manifestChunks = null;
-            if (!string.IsNullOrEmpty(manifestPath))
+            var manifests = new List<(string Name, HashSet<string> Chunks)>();
+            if (manifestPaths is { Count: > 0 })
             {
-                try
+                manifests = await LoadManifestChunkSetsAsync(manifestPaths);
+                if (manifests == null)
                 {
-                    if (!File.Exists(manifestPath))
-                    {
-                        throw new FileNotFoundException("file not found");
-                    }
-
-                    var manifest = await ManifestCommand.LoadManifestHeaderOnly(manifestPath);
-                    manifestChunks = manifest.Files
-                        .SelectMany(f => f.Chunks)
-                        .Select(c => Util.ToHex(c.ChunkID))
-                        .ToHashSet(StringComparer.OrdinalIgnoreCase);
-                }
-                catch (Exception ex)
-                {
-                    // Never fall back to validating the whole folder - that would report success
-                    // without having checked what was asked for.
-                    Console.WriteLine($"Error: Failed to load manifest {manifestPath}: {ex.Message}");
+                    // Never fall back to validating the whole folder, or only the manifests that did
+                    // load - that could report success without having checked what was asked for.
                     summary.Failed = true;
                     return summary;
                 }
+
+                manifestChunks = manifests.SelectMany(m => m.Chunks).ToHashSet(StringComparer.OrdinalIgnoreCase);
             }
 
             // Find all chunk files. Chunks never have an extension, whether still encrypted
@@ -175,6 +165,7 @@ namespace DepotDownloader
 
             summary.TotalChunks = chunkFiles.Count;
 
+            var missingChunks = new List<string>();
             if (manifestChunks != null)
             {
                 var folderCount = chunkFiles.Count;
@@ -192,12 +183,13 @@ namespace DepotDownloader
                     return true;
                 }).ToList();
 
-                Console.WriteLine($"Manifest references {manifestChunks.Count} unique chunks; ignoring {folderCount - chunkFiles.Count} other file(s) in the chunk folder");
+                var source = manifests.Count == 1 ? "Manifest references" : $"{manifests.Count} manifests reference";
+                Console.WriteLine($"{source} {manifestChunks.Count} unique chunks; ignoring {folderCount - chunkFiles.Count} other file(s) in the chunk folder");
 
                 // Reported before the depot key lookup below, so a missing key doesn't hide them.
-                var missingChunks = manifestChunks.Where(sha => !presentChunks.Contains(sha))
-                                                  .Order(StringComparer.Ordinal)
-                                                  .ToList();
+                missingChunks = manifestChunks.Where(sha => !presentChunks.Contains(sha))
+                                              .Order(StringComparer.Ordinal)
+                                              .ToList();
                 foreach (var sha in missingChunks)
                 {
                     Console.WriteLine($"✗ {sha} - Missing");
@@ -208,6 +200,7 @@ namespace DepotDownloader
 
                 if (chunkFiles.Count == 0)
                 {
+                    PrintManifestBreakdown(manifests, missingChunks, []);
                     return summary;
                 }
             }
@@ -321,7 +314,100 @@ namespace DepotDownloader
             summary.InvalidChunks = invalidChunks.Count;
             summary.ErrorChunks = errorChunks.Count;
 
+            PrintManifestBreakdown(manifests, missingChunks, invalidChunks.Concat(errorChunks).Select(c => c.chunkId));
+
             return summary;
+        }
+
+        /// <summary>
+        /// Loads the set of chunk IDs each manifest references, expanding any directory to the
+        /// manifest files directly inside it. Reports every path that can't be used, not just the
+        /// first, and returns null if there were any.
+        /// </summary>
+        private static async Task<List<(string Name, HashSet<string> Chunks)>> LoadManifestChunkSetsAsync(IReadOnlyList<string> manifestPaths)
+        {
+            var failed = false;
+            var files = new List<string>();
+
+            foreach (var path in manifestPaths)
+            {
+                if (File.Exists(path))
+                {
+                    files.Add(path);
+                }
+                else if (Directory.Exists(path))
+                {
+                    var found = Directory.GetFiles(path)
+                        .Where(f => Path.GetExtension(f).ToLowerInvariant() is ".manifest" or ".manif4" or ".manif5")
+                        .Order(StringComparer.Ordinal)
+                        .ToList();
+                    if (found.Count == 0)
+                    {
+                        Console.WriteLine($"Error: No .manifest, .manif4 or .manif5 files in directory: {path}");
+                        failed = true;
+                    }
+
+                    files.AddRange(found);
+                }
+                else
+                {
+                    Console.WriteLine($"Error: Manifest file or directory not found: {path}");
+                    failed = true;
+                }
+            }
+
+            var manifests = new List<(string Name, HashSet<string> Chunks)>();
+            foreach (var file in files.DistinctBy(Path.GetFullPath))
+            {
+                try
+                {
+                    var manifest = await ManifestCommand.LoadManifestHeaderOnly(file);
+                    manifests.Add((Path.GetFileName(file), manifest.Files
+                        .SelectMany(f => f.Chunks)
+                        .Select(c => Util.ToHex(c.ChunkID))
+                        .ToHashSet(StringComparer.OrdinalIgnoreCase)));
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"Error: Failed to load manifest {file}: {ex.Message}");
+                    failed = true;
+                }
+            }
+
+            return failed ? null : manifests;
+        }
+
+        /// <summary>
+        /// When several manifests were checked together, says which of them the bad chunks affect.
+        /// A chunk shared between manifests counts against each one that references it.
+        /// </summary>
+        private static void PrintManifestBreakdown(List<(string Name, HashSet<string> Chunks)> manifests, List<string> missingChunks, IEnumerable<string> invalidFileNames)
+        {
+            if (manifests.Count < 2)
+            {
+                return;
+            }
+
+            var invalidChunks = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var name in invalidFileNames)
+            {
+                if (Chunkstore.TryGetChunkSha(name, !name.EndsWith("_decrypted", StringComparison.Ordinal), out var sha))
+                {
+                    invalidChunks.Add(sha);
+                }
+            }
+
+            var incomplete = manifests
+                .Select(m => (m.Name, Total: m.Chunks.Count, Missing: missingChunks.Count(m.Chunks.Contains), Invalid: invalidChunks.Count(m.Chunks.Contains)))
+                .Where(m => m.Missing > 0 || m.Invalid > 0)
+                .ToList();
+
+            Console.WriteLine();
+            Console.WriteLine($"Manifests with every chunk present and valid: {manifests.Count - incomplete.Count}/{manifests.Count}");
+            foreach (var m in incomplete)
+            {
+                Console.WriteLine($"✗ {m.Name} - {m.Missing} missing, {m.Invalid} invalid of {m.Total} chunks");
+            }
         }
 
         /// <summary>

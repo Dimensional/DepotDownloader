@@ -69,7 +69,7 @@ namespace DepotDownloader
         {
             if (args.Length < 1)
             {
-                Console.WriteLine("Usage: validate-depot <depot-path> [manifest-path] [-verbose] [-threads <count>]");
+                Console.WriteLine("Usage: validate-depot <depot-path> [manifest-file-or-dir...] [-verbose] [-threads <count>]");
                 return 1;
             }
 
@@ -79,16 +79,21 @@ namespace DepotDownloader
             var parser = new ArgParser(args[1..]);
             var verbose = parser.HasFlag("-verbose", "-v");
             var threads = parser.Get(0, "-threads", "-t"); // Default to auto-detect
-            var manifestPath = parser.Positional(0);
+            // Each call consumes the token it returns, so index 0 is always the next one.
+            var manifestPaths = new List<string>();
+            while (parser.Positional(0) is { } path)
+            {
+                manifestPaths.Add(path);
+            }
             parser.WarnUnconsumed();
 
             Console.WriteLine($"Validating depot: {depotPath}");
-            if (!string.IsNullOrEmpty(manifestPath))
+            foreach (var path in manifestPaths)
             {
-                Console.WriteLine($"Using manifest: {manifestPath}");
+                Console.WriteLine($"Using {(Directory.Exists(path) ? "manifests in" : "manifest")}: {path}");
             }
 
-            var summary = await StandaloneChunkValidator.ValidateDepotChunksAsync(depotPath, manifestPath, verbose, threads);
+            var summary = await StandaloneChunkValidator.ValidateDepotChunksAsync(depotPath, manifestPaths, verbose, threads);
 
             Console.WriteLine();
             Console.WriteLine(summary);
@@ -191,10 +196,10 @@ namespace DepotDownloader
             Console.WriteLine("For complete validation guide: depotdownloader help validation");
             Console.WriteLine();
             Console.WriteLine("COMMANDS:");
-            Console.WriteLine("  validate-depot <depot-path> [manifest-path] [OPTIONS...]");
+            Console.WriteLine("  validate-depot <depot-path> [manifest-file-or-dir...] [OPTIONS...]");
             Console.WriteLine("    Validate all chunks in a depot directory (loose files, not a chunkstore)");
-            Console.WriteLine("    With a manifest (.manifest/.manif4/.manif5), validate only the chunks it");
-            Console.WriteLine("    references, and report any that are missing");
+            Console.WriteLine("    With manifests (.manifest/.manif4/.manif5 files, or directories of them),");
+            Console.WriteLine("    validate only the chunks they reference, and report any that are missing");
             Console.WriteLine();
             Console.WriteLine("  validate-chunk <chunk-file> <depot-key-file> [uncompressed-length]");
             Console.WriteLine("    Validate a single chunk file");
@@ -214,6 +219,7 @@ namespace DepotDownloader
             Console.WriteLine("EXAMPLES:");
             Console.WriteLine("  depotdownloader validate-depot depot/12345 -verbose");
             Console.WriteLine("  depotdownloader validate-depot depot/12345 depot/12345/manifest/678.manif5");
+            Console.WriteLine("  depotdownloader validate-depot depot/12345 depot/12345/manifest");
             Console.WriteLine("  depotdownloader chunkstore verify chunkstore/ -threads 16");
             Console.WriteLine("  depotdownloader validate-chunk chunk.bin key.bin");
             Console.WriteLine();
