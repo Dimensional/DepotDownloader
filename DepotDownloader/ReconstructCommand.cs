@@ -29,7 +29,24 @@ namespace DepotDownloader
 
             var parser = new ArgParser(args);
 
+            var listFiles = parser.HasFlag("-list-files", "-list");
+
+            var outputDir = parser.Get<string>(null, "-output");
+            var depotId = parser.GetNullable<uint>("-depot", "-d");
+            var depotKeyHex = parser.Get<string>(null, "-depotkey");
+            var depotKeyFile = parser.Get<string>(null, "-depotkey-file");
+            var chunksDir = parser.Get<string>(null, "-chunks");
+            var chunkstoreDir = parser.Get<string>(null, "-chunkstore");
+            var fileListPath = parser.Get<string>(null, "-filelist");
+            var inlineFiles = parser.Get<string>(null, "-files");
+            var validate = parser.HasFlag("-validate");
+            var maxThreads = parser.Get(0, "-threads");
+            var failFast = parser.HasFlag("-fail-fast");
+            var verbose = parser.HasFlag("-verbose", "-v");
+            // After every option with a value, so Positional can't pick up an option's value.
             var manifestFile = parser.Get<string>(null, "-manifest") ?? parser.Positional(0);
+            parser.WarnUnconsumed();
+
             if (string.IsNullOrEmpty(manifestFile))
             {
                 Console.WriteLine("Error: a manifest file is required (positional argument or -manifest <file>)");
@@ -43,27 +60,11 @@ namespace DepotDownloader
                 return 1;
             }
 
-            var listFiles = parser.HasFlag("-list-files", "-list");
-
-            var outputDir = parser.Get<string>(null, "-output");
             if (!listFiles && string.IsNullOrEmpty(outputDir))
             {
                 Console.WriteLine("Error: -output <dir> is required");
                 return 1;
             }
-
-            var depotId = parser.GetNullable<uint>("-depot", "-d");
-            var depotKeyHex = parser.Get<string>(null, "-depotkey");
-            var depotKeyFile = parser.Get<string>(null, "-depotkey-file");
-            var chunksDir = parser.Get<string>(null, "-chunks");
-            var chunkstoreDir = parser.Get<string>(null, "-chunkstore");
-            var fileListPath = parser.Get<string>(null, "-filelist");
-            var inlineFiles = parser.Get<string>(null, "-files");
-            var validate = parser.HasFlag("-validate");
-            var maxThreads = parser.Get(0, "-threads");
-            var failFast = parser.HasFlag("-fail-fast");
-            var verbose = parser.HasFlag("-verbose", "-v");
-            parser.WarnUnconsumed();
 
             if (!listFiles && !string.IsNullOrEmpty(chunksDir) && !string.IsNullOrEmpty(chunkstoreDir))
             {

@@ -462,11 +462,12 @@ namespace DepotDownloader
 
             var parser = new ArgParser(args);
 
-            var manifestFile = parser.Get<string>(null, "-manifest") ?? parser.Positional(0);
             var outputFile = parser.Get<string>(null, "-output");
             var depotId = parser.GetNullable<uint>("-depot", "-d");
             var depotKeyHex = parser.Get<string>(null, "-depotkey");
             var depotKeyFile = parser.Get<string>(null, "-depotkey-file");
+            // After every option with a value, so Positional can't pick up an option's value.
+            var manifestFile = parser.Get<string>(null, "-manifest") ?? parser.Positional(0);
 
             parser.WarnUnconsumed();
 
@@ -587,13 +588,17 @@ namespace DepotDownloader
 
             var parser = new ArgParser(args);
 
-            var oldManifestFile = parser.Get<string>(null, "-old") ?? parser.Positional(0);
-            var newManifestFile = parser.Get<string>(null, "-new") ?? parser.Positional(1);
+            var oldManifestFile = parser.Get<string>(null, "-old");
+            var newManifestFile = parser.Get<string>(null, "-new");
             var outputFile = parser.Get<string>(null, "-output");
             var depotId = parser.GetNullable<uint>("-depot", "-d");
             var depotKeyHex = parser.Get<string>(null, "-depotkey");
             var depotKeyFile = parser.Get<string>(null, "-depotkey-file");
             var verbose = parser.HasFlag("-verbose", "-v");
+            // After every option with a value, so Positional can't pick up an option's value.
+            // Index 0 both times: the first call consumes its token, leaving the second one first.
+            oldManifestFile ??= parser.Positional(0);
+            newManifestFile ??= parser.Positional(0);
 
             parser.WarnUnconsumed();
 
