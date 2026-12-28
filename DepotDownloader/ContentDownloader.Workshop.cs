@@ -179,7 +179,7 @@ namespace DepotDownloader
         // A workshop item can be updated after it's first archived, and an update is not
         // guaranteed to keep the same internal filename - TimeUpdated (Steam's own timestamp,
         // independent of the file's name/URL) is what actually distinguishes versions here.
-        private sealed class UgcVersionRecord
+        internal sealed class UgcVersionRecord
         {
             public uint TimeUpdated { get; set; }
             public string Title { get; set; }
@@ -227,7 +227,7 @@ namespace DepotDownloader
             try
             {
                 var json = File.ReadAllText(sidecarPath);
-                return JsonSerializer.Deserialize<List<UgcVersionRecord>>(json) ?? [];
+                return JsonSerializer.Deserialize(json, JsonModelContext.Default.ListUgcVersionRecord) ?? [];
             }
             catch (Exception ex)
             {
@@ -240,7 +240,7 @@ namespace DepotDownloader
         {
             try
             {
-                var json = JsonSerializer.Serialize(history, new JsonSerializerOptions { WriteIndented = true });
+                var json = JsonSerializer.Serialize(history, JsonModelContext.Default.ListUgcVersionRecord);
                 var tempPath = sidecarPath + ".tmp";
                 File.WriteAllText(tempPath, json);
                 File.Move(tempPath, sidecarPath, overwrite: true);
@@ -398,32 +398,33 @@ namespace DepotDownloader
             Directory.CreateDirectory(ugcDir);
 
             var recordsFile = Path.Combine(ugcDir, "download_records.json");
-            var records = new Dictionary<string, List<object>>();
+            var records = new Dictionary<string, List<JsonElement>>();
 
             if (File.Exists(recordsFile))
             {
                 try
                 {
                     var json = File.ReadAllText(recordsFile);
-                    records = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, List<object>>>(json) ?? new Dictionary<string, List<object>>();
+                    records = JsonSerializer.Deserialize(json, JsonModelContext.Default.DictionaryStringListJsonElement) ?? new Dictionary<string, List<JsonElement>>();
                 }
                 catch
                 {
-                    records = new Dictionary<string, List<object>>();
+                    records = new Dictionary<string, List<JsonElement>>();
                 }
             }
 
             var appIdStr = appId.ToString();
             if (!records.ContainsKey(appIdStr))
             {
-                records[appIdStr] = new List<object>();
+                records[appIdStr] = new List<JsonElement>();
             }
 
             // Check if record already exists and update, otherwise add new
             var existingIndex = -1;
             for (int i = 0; i < records[appIdStr].Count; i++)
             {
-                if (records[appIdStr][i] is JsonElement element &&
+                var element = records[appIdStr][i];
+                if (element.ValueKind == JsonValueKind.Object &&
                     element.TryGetProperty("workshop_id", out var idProp) &&
                     idProp.GetUInt64() == workshopId)
                 {
@@ -432,7 +433,7 @@ namespace DepotDownloader
                 }
             }
 
-            var record = new
+            var record = JsonSerializer.SerializeToElement(new UgcDownloadRecord
             {
                 workshop_id = workshopId,
                 title = title ?? "Unknown",
@@ -443,7 +444,7 @@ namespace DepotDownloader
                 status = status,
                 file_size = File.Exists(destPath) ? new FileInfo(destPath).Length.ToString() : fileSize,
                 timestamp = DateTime.Now.ToString("O")
-            };
+            }, JsonModelContext.Default.UgcDownloadRecord);
 
             if (existingIndex >= 0)
             {
@@ -456,7 +457,7 @@ namespace DepotDownloader
 
             try
             {
-                var json = System.Text.Json.JsonSerializer.Serialize(records, new JsonSerializerOptions { WriteIndented = true });
+                var json = JsonSerializer.Serialize(records, JsonModelContext.Default.DictionaryStringListJsonElement);
                 File.WriteAllText(recordsFile, json);
             }
             catch (Exception ex)

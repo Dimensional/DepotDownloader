@@ -2,10 +2,10 @@
 // in file 'LICENSE', which is part of this source code package.
 
 using System;
+using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.IO.Compression;
 using System.Threading;
-using ProtoBuf;
 
 namespace DepotDownloader
 {
@@ -22,7 +22,16 @@ namespace DepotDownloader
     /// </summary>
     internal static class CheckpointFile
     {
-        public static T Load<T>(string path)
+        // What protobuf-net requires of a contract type, so trimmed/NativeAOT builds keep it. Any
+        // type used here must also be registered on ProtobufModel.
+        private const DynamicallyAccessedMemberTypes ContractMembers =
+            DynamicallyAccessedMemberTypes.PublicConstructors | DynamicallyAccessedMemberTypes.NonPublicConstructors |
+            DynamicallyAccessedMemberTypes.PublicMethods | DynamicallyAccessedMemberTypes.NonPublicMethods |
+            DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.NonPublicFields |
+            DynamicallyAccessedMemberTypes.PublicNestedTypes | DynamicallyAccessedMemberTypes.NonPublicNestedTypes |
+            DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.NonPublicProperties;
+
+        public static T Load<[DynamicallyAccessedMembers(ContractMembers)] T>(string path)
         {
             for (var attempt = 1; ; attempt++)
             {
@@ -30,7 +39,7 @@ namespace DepotDownloader
                 {
                     using var fs = File.OpenRead(path);
                     using var ds = new DeflateStream(fs, CompressionMode.Decompress);
-                    return Serializer.Deserialize<T>(ds);
+                    return ProtobufModel.Instance.Deserialize<T>(ds);
                 }
                 // Only the open/read step, never Deserialize's own exceptions - a genuinely
                 // corrupt/garbled file fails to parse with something else entirely, and that
@@ -46,12 +55,12 @@ namespace DepotDownloader
             }
         }
 
-        public static void Save<T>(string path, T value)
+        public static void Save<[DynamicallyAccessedMembers(ContractMembers)] T>(string path, T value)
         {
             var tmp = path + ".tmp";
             using (var fs = File.Create(tmp))
             using (var ds = new DeflateStream(fs, CompressionMode.Compress))
-                Serializer.Serialize(ds, value);
+                ProtobufModel.Instance.Serialize(ds, value);
 
             MoveWithRetry(tmp, path);
         }

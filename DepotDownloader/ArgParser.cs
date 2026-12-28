@@ -3,7 +3,7 @@
 
 using System;
 using System.Collections.Generic;
-using System.ComponentModel;
+using System.Globalization;
 
 namespace DepotDownloader
 {
@@ -45,59 +45,42 @@ namespace DepotDownloader
         public bool HasFlag(params string[] names) => IndexOfAny(names) > -1;
 
         /// <summary>Typed value following the first matching name, or <paramref name="defaultValue"/> if absent or unparsable.</summary>
-        public T Get<T>(T defaultValue, params string[] names)
+        public T Get<T>(T defaultValue, params string[] names) where T : IParsable<T>
         {
             var index = IndexOfAny(names);
             if (index == -1 || index == args.Length - 1)
                 return defaultValue;
 
-            var converter = TypeDescriptor.GetConverter(typeof(T));
-            if (converter == null)
+            if (!T.TryParse(args[index + 1], CultureInfo.InvariantCulture, out var value))
                 return defaultValue;
 
-            try
-            {
-                var value = (T)converter.ConvertFromString(args[index + 1]);
-                consumed[index + 1] = true;
-                return value;
-            }
-            catch (Exception ex) when (ex is FormatException or ArgumentException or NotSupportedException)
-            {
-                return defaultValue;
-            }
+            consumed[index + 1] = true;
+            return value;
         }
 
         /// <summary>Typed value following the first matching name, or null if the flag is absent.</summary>
-        public T? GetNullable<T>(params string[] names) where T : struct =>
+        public T? GetNullable<T>(params string[] names) where T : struct, IParsable<T> =>
             HasFlag(names) ? Get<T>(default, names) : null;
 
         /// <summary>All consecutive typed values following the first matching name, until the next flag-looking token.</summary>
-        public List<T> GetList<T>(params string[] names)
+        public List<T> GetList<T>(params string[] names) where T : IParsable<T>
         {
             var list = new List<T>();
             var index = IndexOfAny(names);
             if (index == -1)
                 return list;
 
-            var converter = TypeDescriptor.GetConverter(typeof(T));
-
             for (var i = index + 1; i < args.Length; i++)
             {
                 if (args[i].Length > 0 && args[i][0] == '-')
                     break;
 
-                if (converter == null)
-                    continue;
-
-                try
+                // Anything that isn't a value belonging to this list is left unconsumed so it still
+                // gets flagged by WarnUnconsumed() if nothing else claims it.
+                if (T.TryParse(args[i], CultureInfo.InvariantCulture, out var value))
                 {
-                    list.Add((T)converter.ConvertFromString(args[i]));
+                    list.Add(value);
                     consumed[i] = true;
-                }
-                catch (Exception ex) when (ex is FormatException or ArgumentException or NotSupportedException)
-                {
-                    // Not a value belonging to this list - leave unconsumed so it still gets
-                    // flagged by WarnUnconsumed() if nothing else claims it.
                 }
             }
 

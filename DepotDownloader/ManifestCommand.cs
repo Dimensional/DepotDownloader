@@ -18,39 +18,6 @@ namespace DepotDownloader
     /// </summary>
     public static class ManifestCommand
     {
-        // JSON model matching the debug format from BuildManifestDebugModel (for reading only)
-        private class DebugManifestJson
-        {
-            public uint depot_id { get; set; }
-            public ulong gid { get; set; }
-            public DateTime creation_time { get; set; }
-            public bool filenames_encrypted { get; set; }
-            public int version { get; set; }
-            public ulong total_uncompressed_size { get; set; }
-            public ulong total_compressed_size { get; set; }
-            public List<FileMapping> mappings { get; set; }
-
-            public class FileMapping
-            {
-                public string encryptedName { get; set; }
-                public string decryptedName { get; set; }
-                public ulong size { get; set; }
-                public int flags { get; set; }
-                public string sha_content { get; set; }
-                public string sha_filename { get; set; }
-                public List<ChunkInfo> chunks { get; set; }
-            }
-
-            public class ChunkInfo
-            {
-                public string sha { get; set; }
-                public uint crc { get; set; }
-                public ulong offset { get; set; }
-                public uint cb_compressed { get; set; }
-                public uint cb_original { get; set; }
-            }
-        }
-
         // Unified manifest representation for comparison
         private class ManifestData
         {
@@ -95,7 +62,7 @@ namespace DepotDownloader
             if (extension == ".json")
             {
                 var jsonText = await File.ReadAllTextAsync(filePath);
-                var debugJson = JsonSerializer.Deserialize<DebugManifestJson>(jsonText);
+                var debugJson = JsonSerializer.Deserialize(jsonText, JsonModelContext.Default.DebugManifestJson);
 
                 return new ManifestData
                 {
@@ -549,7 +516,7 @@ namespace DepotDownloader
             Console.WriteLine($"Total Files: {manifest.Files.Count}");
 
             // Build JSON structure matching BuildManifestDebugModel format exactly
-            var manifestData = new
+            var manifestData = new DebugManifestJson
             {
                 depot_id = manifest.DepotId,
                 gid = manifest.ManifestId,
@@ -558,7 +525,7 @@ namespace DepotDownloader
                 version = manifest.Version,
                 total_uncompressed_size = manifest.TotalUncompressedSize,
                 total_compressed_size = manifest.TotalCompressedSize,
-                mappings = manifest.Files.Select(f => new
+                mappings = manifest.Files.Select(f => new DebugManifestJson.FileMapping
                 {
                     encryptedName = f.EncryptedName,
                     decryptedName = f.FileName,
@@ -566,7 +533,7 @@ namespace DepotDownloader
                     flags = f.Flags,
                     sha_content = f.Hash,
                     sha_filename = f.FilenameHash,
-                    chunks = f.Chunks.Select(c => new
+                    chunks = f.Chunks.Select(c => new DebugManifestJson.ChunkInfo
                     {
                         sha = c.ChunkId,
                         crc = c.Checksum,
@@ -578,13 +545,7 @@ namespace DepotDownloader
             };
 
             // Serialize to JSON (always prettified)
-            // Note: Do NOT use JsonNamingPolicy.CamelCase - we already have snake_case property names
-            var options = new JsonSerializerOptions
-            {
-                WriteIndented = true
-            };
-
-            await File.WriteAllTextAsync(outputFile, JsonSerializer.Serialize(manifestData, options));
+            await File.WriteAllTextAsync(outputFile, JsonSerializer.Serialize(manifestData, JsonModelContext.Default.DebugManifestJson));
 
             Console.WriteLine($"Manifest extracted to: {outputFile}");
             Console.WriteLine("Done!");
@@ -771,10 +732,10 @@ namespace DepotDownloader
             if (!string.IsNullOrEmpty(outputFile))
             {
                 // Build diff structure
-                var diffData = new
+                var diffData = new ManifestDiffJson
                 {
                     DepotId = depotId ?? oldManifest.DepotId,
-                    OldManifest = new
+                    OldManifest = new ManifestDiffJson.ManifestInfo
                     {
                         ManifestId = oldManifest.ManifestId,
                         CreationTime = oldManifest.CreationTime,
@@ -782,7 +743,7 @@ namespace DepotDownloader
                         TotalUncompressedSize = oldManifest.TotalUncompressedSize,
                         TotalCompressedSize = oldManifest.TotalCompressedSize
                     },
-                    NewManifest = new
+                    NewManifest = new ManifestDiffJson.ManifestInfo
                     {
                         ManifestId = newManifest.ManifestId,
                         CreationTime = newManifest.CreationTime,
@@ -790,7 +751,7 @@ namespace DepotDownloader
                         TotalUncompressedSize = newManifest.TotalUncompressedSize,
                         TotalCompressedSize = newManifest.TotalCompressedSize
                     },
-                    Summary = new
+                    Summary = new ManifestDiffJson.SummaryInfo
                     {
                         AddedCount = addedFiles.Count,
                         RemovedCount = removedFiles.Count,
@@ -801,7 +762,7 @@ namespace DepotDownloader
                     AddedFiles = addedFiles.Select(fileName =>
                     {
                         var file = newFiles[fileName];
-                        return new
+                        return new ManifestDiffJson.FileInfo
                         {
                             FileName = fileName,
                             Size = file.Size,
@@ -811,7 +772,7 @@ namespace DepotDownloader
                     RemovedFiles = removedFiles.Select(fileName =>
                     {
                         var file = oldFiles[fileName];
-                        return new
+                        return new ManifestDiffJson.FileInfo
                         {
                             FileName = fileName,
                             Size = file.Size,
@@ -822,7 +783,7 @@ namespace DepotDownloader
                     {
                         var oldFile = oldFiles[fileName];
                         var newFile = newFiles[fileName];
-                        return new
+                        return new ManifestDiffJson.ModifiedFileInfo
                         {
                             FileName = fileName,
                             OldSize = oldFile.Size,
@@ -835,13 +796,7 @@ namespace DepotDownloader
                 };
 
                 // Serialize to JSON (always prettified)
-                var options = new JsonSerializerOptions
-                {
-                    WriteIndented = true,
-                    PropertyNamingPolicy = JsonNamingPolicy.CamelCase
-                };
-
-                await File.WriteAllTextAsync(outputFile, JsonSerializer.Serialize(diffData, options));
+                await File.WriteAllTextAsync(outputFile, JsonSerializer.Serialize(diffData, CamelCaseJsonModelContext.Default.ManifestDiffJson));
                 Console.WriteLine();
                 Console.WriteLine($"Detailed diff saved to: {outputFile}");
             }
@@ -850,18 +805,6 @@ namespace DepotDownloader
             Console.WriteLine("Done!");
 
             return 0;
-        }
-
-        private sealed class ManifestListEntry
-        {
-            public string FileName { get; set; }
-            public uint DepotId { get; set; }
-            public ulong ManifestId { get; set; }
-            public DateTime CreationTime { get; set; }
-            public int FileCount { get; set; }
-            public ulong TotalUncompressedSize { get; set; }
-            public ulong? WorkshopId { get; set; }
-            public string WorkshopName { get; set; }
         }
 
         private static async Task<int> ListCommand(string[] args)
@@ -989,7 +932,7 @@ namespace DepotDownloader
                     .Where(e => e.WorkshopId.HasValue && (workshopIdFilter == null || workshopIdFilter.Contains(e.WorkshopId.Value)))
                     .GroupBy(e => e.WorkshopId.Value)
                     .OrderBy(g => g.Key)
-                    .Select(g => new
+                    .Select(g => new WorkshopManifestGroup
                     {
                         WorkshopId = g.Key,
                         Name = g.Select(e => e.WorkshopName).FirstOrDefault(n => !string.IsNullOrEmpty(n)),
@@ -1006,7 +949,7 @@ namespace DepotDownloader
 
                 if (json)
                 {
-                    Console.WriteLine(JsonSerializer.Serialize(groups, new JsonSerializerOptions { WriteIndented = true }));
+                    Console.WriteLine(JsonSerializer.Serialize(groups, JsonModelContext.Default.ListWorkshopManifestGroup));
                 }
                 else
                 {
@@ -1032,7 +975,7 @@ namespace DepotDownloader
 
                 if (json)
                 {
-                    Console.WriteLine(JsonSerializer.Serialize(sorted, new JsonSerializerOptions { WriteIndented = true }));
+                    Console.WriteLine(JsonSerializer.Serialize(sorted, JsonModelContext.Default.ListManifestListEntry));
                 }
                 else
                 {

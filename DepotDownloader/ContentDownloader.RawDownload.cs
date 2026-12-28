@@ -326,7 +326,7 @@ namespace DepotDownloader
                 if (!File.Exists(debugJsonPath))
                 {
                     var debugModel = BuildManifestDebugModel(depot.DepotId, raw.ParsedManifest, raw.Version, raw.EncryptedNames);
-                    await File.WriteAllTextAsync(debugJsonPath, System.Text.Json.JsonSerializer.Serialize(debugModel, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }), cts.Token);
+                    await File.WriteAllTextAsync(debugJsonPath, System.Text.Json.JsonSerializer.Serialize(debugModel, JsonModelContext.Default.DebugManifestJson), cts.Token);
                 }
             }
 
@@ -761,14 +761,14 @@ namespace DepotDownloader
             return ParseManifestZipBytes(zip, depot);
         }
 
-        private static object BuildManifestDebugModel(uint depotId, DepotManifest manifest, int version, List<string> encryptedNames)
+        private static DebugManifestJson BuildManifestDebugModel(uint depotId, DepotManifest manifest, int version, List<string> encryptedNames)
         {
             string Hex(byte[] bytes) => bytes == null ? null : Util.ToHex(bytes);
 
             // Pair encrypted names with files by index (order preserved through decryption)
             var pairs = manifest.Files.Select((f, i) => new { File = f, Encrypted = (encryptedNames != null && i < encryptedNames.Count) ? encryptedNames[i] : null });
 
-            return new
+            return new DebugManifestJson
             {
                 depot_id = depotId,
                 gid = manifest.ManifestGID,
@@ -777,7 +777,7 @@ namespace DepotDownloader
                 version = version,
                 total_uncompressed_size = manifest.TotalUncompressedSize,
                 total_compressed_size = manifest.TotalCompressedSize,
-                mappings = pairs.Select(p => new
+                mappings = pairs.Select(p => new DebugManifestJson.FileMapping
                 {
                     encryptedName = p.Encrypted,
                     decryptedName = p.File.FileName,
@@ -786,15 +786,15 @@ namespace DepotDownloader
                     sha_content = Hex(p.File.FileHash),
                     // v4-like filename hash from normalized path
                     sha_filename = Hex(SHA1.HashData(System.Text.Encoding.UTF8.GetBytes(p.File.FileName.Replace('/', '\\').ToLowerInvariant()))),
-                    chunks = p.File.Chunks.Select(c => new
+                    chunks = p.File.Chunks.Select(c => new DebugManifestJson.ChunkInfo
                     {
                         sha = Hex(c.ChunkID),
                         crc = c.Checksum,
                         offset = c.Offset,
                         cb_original = c.UncompressedLength,
                         cb_compressed = c.CompressedLength
-                    })
-                })
+                    }).ToList()
+                }).ToList()
             };
         }
 
