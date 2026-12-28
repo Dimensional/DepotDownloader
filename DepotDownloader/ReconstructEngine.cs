@@ -31,6 +31,7 @@ namespace DepotDownloader
     {
         public int TotalFiles { get; set; }
         public int CompletedFiles { get; set; }
+        public int CompletedDirectories { get; set; }
         public int FailedFiles { get; set; }
         public int SkippedSymlinks { get; set; }
         public int ValidationFailures { get; set; }
@@ -95,12 +96,14 @@ namespace DepotDownloader
                 {
                     summary.Results.Add(new ReconstructFileResult { FileName = file.FileName, Status = ReconstructFileStatus.Failed, ErrorMessage = pathError });
                     summary.FailedFiles++;
+                    Console.WriteLine($"✗ {file.FileName} - {pathError}");
                     continue;
                 }
 
                 if (file.Flags.HasFlag(EDepotFileFlag.Directory))
                 {
                     Directory.CreateDirectory(outPath);
+                    summary.CompletedDirectories++;
                     continue;
                 }
 
@@ -354,11 +357,17 @@ namespace DepotDownloader
 
             var candidate = Path.GetFullPath(Path.Combine(outputRoot, fileName));
 
+            // Compare against the root with exactly one trailing separator, so "out" and "out/" behave
+            // the same and a sibling such as "out-old" isn't mistaken for being inside "out".
+            var rootPrefix = Path.EndsInDirectorySeparator(outputRoot)
+                ? outputRoot
+                : outputRoot + Path.DirectorySeparatorChar;
+
             // In order to make sure that the manifest path has not escaped the output directory, this makes sure that
             // the output path for the entry begins with the output root directory, and also ensures that the output
             // path for the entry isn't exactly the same as the root output path.
-            if (!candidate.StartsWith(outputRoot, StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(candidate, outputRoot, StringComparison.OrdinalIgnoreCase))
+            if (!candidate.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(candidate, rootPrefix, StringComparison.OrdinalIgnoreCase))
             {
                 error = $"Refusing to write outside output directory: {fileName}";
                 return false;
