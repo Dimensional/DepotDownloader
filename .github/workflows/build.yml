@@ -20,7 +20,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runs-on: [macos-latest, ubuntu-latest, windows-latest]
+        # macOS only for tags and manual runs: this fork's hosted macOS jobs regularly time out waiting for a runner.
+        runs-on: ${{ fromJSON((startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch') && '["macos-latest", "ubuntu-latest", "windows-latest"]' || '["ubuntu-latest", "windows-latest"]') }}
         configuration: [Release, Debug]
     env:
       DOTNET_CLI_TELEMETRY_OPTOUT: 1
